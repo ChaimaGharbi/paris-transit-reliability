@@ -160,7 +160,20 @@ sequenceDiagram
   mv date=2026-11-03/hour=06/20261103T061001Z.json.gz date=2026-11-03/hour=06/20261103T061001Z.error
   ```
 
-Still to fill in after week 1: per-day ratio for weekdays vs weekend, nightly job duration, disk after deletion is turned on.
+**2026-11-28: first run with deletion on** (`ARCHIVE_DELETE_RAW=true` set on 2026-11-27, cron 02:30 UTC)
+
+| | Value |
+|---|---|
+| hours checked and deleted | **867** (Oct 15 21h to Nov 20 23h: 3 + 36 days × 24), **0 failed** |
+| disk after | ****36 GB used of 193 GB (19%)****, 158 GB free (projected ≈ 28 GB) |
+| raw left | 7 days (Nov 21 to today), the hot window |
+| `silver_hourly` after its own cleanup | 4.7 GB → **855 MB** (37 days removed, Oct 15 to Nov 20) |
+| poller during the run | not affected (`status=ok`, `retries_today=0`) |
+
+- The raw backup for these hours is on the HDD (rsync of 2026-11-27, 110 GB) before deletion, as the safety rules required
+- Why 36 and not 28 GB: the projection did not count silver (~3 GB) and 7 more days of raw since Nov 19
+
+Still to fill in: per-day ratio for weekdays vs weekend, nightly job duration.
 
 ## Links
 

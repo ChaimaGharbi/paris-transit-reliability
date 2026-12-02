@@ -146,6 +146,25 @@ Note for readers of v1 files (written before this ADR): they have no `status` fi
 - Recovery rate **100%** (reversal trigger: below 50%): far from the trigger
 - First v2 run: 3.5 MB in 15.5 s (0.23 MB/s) at 18:52 UTC Saturday: a slow-server case, not a big snapshot (a 7.5 MB snapshot downloaded in 3.9 s the day before)
 
+**First PRIM outages, 2026-12-01 and 12-02 (measured 2026-12-02, 17:00 UTC):**
+
+![adr-0004-outage-2026-12-02.png](images/adr-0004-outage-2026-12-02.png)
+
+| Day | Window (UTC) | Worst hour | Retries used (budget 230) |
+|---|---|---|---|
+| Nov 27 to 30 | none | | 5, 1, 0, 3 |
+| Dec 1 | 20:00 to 22:00 (21:00 to 23:00 Paris) | 20h: 23 of 30 runs failed | 67 |
+| Dec 2 | 02:00 to 07:00 (03:00 to 08:00 Paris), 4 more at 15h | 06h: 28 of 30 runs failed | 177 by 17:00 |
+
+What PRIM sent back (97 failed runs over the 2 days): `500` with only an `Error id` (backend error), `504` and `ReadTimeout` (backend too slow), and `470` with `Action: Deny. Reason: No rule matched. Proceeding with default action.`: a non-standard code from a filter in front of PRIM (gateway or firewall) refusing everything, so not retried. Not the quota: it resets at midnight UTC and the first 470 came at 03:14.
+
+- Cause on **PRIM's side**: our code and request did not change, the windows are at different times (not a planned maintenance hour, not rush hour), recovery was by itself
+- v2 did what this ADR says: **0 crashes** (v1 had 48 tracebacks, all `ProtocolError`, before Nov 14), every failed run has a `.meta.json`, 69 error bodies saved as `.error`, quota never at risk
+- **What the retries bought:** **50 runs saved by attempt 2 or 3, 90 runs failed after all 3 attempts**. So ~180 retries (2 × 90) were spent on runs that failed anyway, against ~60 for the 50 saved ones
+- Recovery over these 2 days = 50 / (50 + 90) = **36%**, below this ADR's 50% trigger. But the trigger assumed failures are spread out; here they come in **outages**, where retrying cannot help, and outside them retries still save runs. So the answer is not "drop retries to 1" but "stop retrying while PRIM is down"
+
+**Next change (not built yet), ADR-0008 candidate: a circuit breaker.** After 3 runs in a row that failed even with retries, PRIM is considered down: every run sends only 1 attempt (a probe), no retries, until one run succeeds. One counter, `consecutive_failed`, in the state file the poller already has. Chosen over a maximum of retries per hour because an outage does not follow the clock (one from 05:40 to 06:20 would pay two hourly caps). Build it when the budget runs out on a real day, or before if outages keep coming.
+
 To fill in after 2 weeks: same table over 14 days, max run duration, budget exhaustion days, runs stopped at 25 s.
 
 ## Links
