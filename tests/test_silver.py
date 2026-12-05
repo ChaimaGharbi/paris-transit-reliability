@@ -45,6 +45,7 @@ def build():
     other = [
         journey("B", "L2", [call("S1", z("19:00"), z("19:00"), "CANCELLED")]),
         journey("C", "L3", [call("S1", z("19:05"), z("19:05"), "NO_REPORT")]),
+        journey("M", "L9", [call("S1", z("19:06"), z("19:08"), "MISSED")]),   # skipped the stop: times are there but it's not a delay
         journey("D", "L4", [call("S9", aimed_arr=z("19:30"), expected_arr=z("19:31"))]),  # last stop: arrival only
         journey("E", "L5", [call(f"S{i}", z(f"10:0{i}"), z(f"18:3{i}")) for i in range(3)]),  # 8.5 h late everywhere
         journey("F", "L6", [call(f"S{i}", z(f"19:3{i}"), z(f"19:1{i}")) for i in range(3)]),  # 20 min early everywhere
@@ -86,6 +87,7 @@ class SilverTests(unittest.TestCase):
         d = self.day("2026-11-14")
         self.assertEqual(d["B/S1"][1:3], ("cancelled", None))
         self.assertEqual(d["C/S1"][1:3], ("no_report", None))
+        self.assertEqual(d["M/S1"][1:3], ("missed", None))
         self.assertEqual(d["D/S9"][1:3], ("no_aimed", None))
         self.assertEqual(d["E/S0"][1:3], ("implausible", None))
         self.assertEqual(d["F/S1"][1:3], ("implausible", None))
