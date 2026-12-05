@@ -47,6 +47,15 @@ class LinesTests(unittest.TestCase):
         row = con.sql(f"SELECT short_name, mode, colour FROM '{lines.lines_path()}' WHERE line_ref = 'STIF:Line::C01389:'").fetchall()
         self.assertEqual(row, [("T1", "tram", "0055C8")])
 
+    def test_real_header_bom_and_capitals(self):
+        # the real file: \ufeffID_Line;Name_Line;ShortName_Line;TransportMode;... (seen on the VM, Dec 5)
+        real = "\ufeffID_Line;Name_Line;ShortName_Line;TransportMode;OperatorName;ColourWeb_hexa\n"
+        body = (real + "".join(f"C{i:05d};Ligne {i};{i};bus;Op;FFBE00\n" for i in range(1200))).encode("utf-8")
+        self.assertEqual(self.run_with(Fake(200, body)), "ok")
+        con = lines.connect()
+        self.assertEqual(lines.build(con), "ok")
+        self.assertEqual(con.sql(f"SELECT short_name FROM '{lines.lines_path()}' WHERE line_ref = 'STIF:Line::C00007:'").fetchall(), [("7",)])
+
     def test_duplicate_line_kept_once(self):
         self.run_with(Fake(200, csv(1200, "C00001;Ligne 1 bis;1;bus;Op;FFBE00;future\n")))
         con = lines.connect()

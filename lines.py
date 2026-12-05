@@ -79,7 +79,7 @@ def download():
             if r.status_code != 200:
                 error_type, error_message = "HTTPStatus", f"status {r.status_code}: {r.text[:300]}"
                 retry = r.status_code == 429 or 500 <= r.status_code <= 599
-            elif b"id_line" not in r.content[:2000]:
+            elif b"id_line" not in r.content[:2000].lower():   # header is ID_Line;Name_Line;... with a BOM in front
                 # an error page with status 200 must not be stored as data (lesson from the archive job)
                 error_type, error_message = "NotTheCsv", r.content[:300].decode("utf-8", "replace")
             else:
@@ -129,17 +129,17 @@ def build(con):
         return "skipped"
     # all_varchar: ids like C01389 stay text, nothing guessed
     con.sql(f"CREATE OR REPLACE TABLE ref AS SELECT * FROM read_csv('{csv}', all_varchar=true, header=true, hive_partitioning=false)")
-    found = [c[0] for c in con.sql("DESCRIBE ref").fetchall()]
+    # real header: \ufeffID_Line;Name_Line;ShortName_Line;... so compare names without the BOM and without capitals
+    found = {c[0].lstrip("\ufeff").lower(): c[0] for c in con.sql("DESCRIBE ref").fetchall()}
     missing = [c for c in COLUMNS if c not in found]
     if missing:
-        print(f"{now().isoformat(timespec='seconds')} lines build status=failed missing columns {missing}, found {found}", flush=True)
+        print(f"{now().isoformat(timespec='seconds')} lines build status=failed missing columns {missing}, found {list(found.values())}", flush=True)
         return "failed"
-    picked = ", ".join(f"{k} AS {v}" for k, v in COLUMNS.items())
+    picked = ", ".join(f'"{found[k]}" AS {v}' for k, v in COLUMNS.items())
     query = f"""
-    SELECT 'STIF:Line::' || id_line || ':' AS line_ref, {picked}
-    FROM ref
+    SELECT 'STIF:Line::' || line_id || ':' AS line_ref, * FROM (SELECT {picked} FROM ref)
     -- the same line can be listed twice (active + soon active): one row per line, the first one
-    QUALIFY row_number() OVER (PARTITION BY id_line ORDER BY id_line) = 1
+    QUALIFY row_number() OVER (PARTITION BY line_id ORDER BY line_id) = 1
     """
     rows = con.sql(f"SELECT COUNT(*) FROM ({query})").fetchall()[0][0]
     if rows < MIN_LINES:
