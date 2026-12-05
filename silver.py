@@ -2,7 +2,7 @@
 - silver = one row per stop call (journey, stop, aimed time) with its LAST known state (ADR-0007)
 - step 1, hourly: raw hour -> last observation of each call inside that hour -> silver_hourly/date={date}/hour={hour}/calls.parquet
 - step 2, daily: hourly files of the day + the 3 hours after midnight -> last observation over the whole day -> silver/calls/date={date}/calls.parquet
-- rules (exercises 3 and 4): delay_s = expected - aimed departure, NULL for no_aimed, no_report, cancelled, implausible
+- rules (exercises 3 and 4): delay_s = expected - aimed departure, NULL for no_aimed, no_report, cancelled, missed, implausible
 - implausible = journey median delay > 60 min or < -10 min (ADR-0007)
 - every run finds the work left to do by itself (hours without hourly file, finished days without daily file): run it every hour
 - silver_hourly is kept 7 days like raw, then removed once the daily files that need it exist
@@ -146,7 +146,7 @@ def silver_day(con, date):
     ),
     with_delay AS (
         SELECT *,
-               CASE WHEN departure_status IN ('NO_REPORT', 'CANCELLED') THEN NULL
+               CASE WHEN departure_status IN ('NO_REPORT', 'CANCELLED', 'MISSED') THEN NULL
                     ELSE date_diff('second', aimed_departure, expected_departure) END as raw_delay_s
         FROM of_the_day
     ),
@@ -159,6 +159,8 @@ def silver_day(con, date):
            -- one category per row, checked in this order (exercise 3)
            CASE WHEN w.departure_status = 'CANCELLED' THEN 'cancelled'
                 WHEN w.departure_status = 'NO_REPORT' THEN 'no_report'
+                -- the vehicle skipped a stop it should have served (~20 per snapshot): not a delay, not a cancellation
+                WHEN w.departure_status = 'MISSED' THEN 'missed'
                 WHEN w.aimed_departure IS NULL THEN 'no_aimed'
                 WHEN w.expected_departure IS NULL THEN 'no_expected'
                 WHEN jr.journey_median_s > {LATE_LIMIT_S} OR jr.journey_median_s < {EARLY_LIMIT_S} THEN 'implausible'
