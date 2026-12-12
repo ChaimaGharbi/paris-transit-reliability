@@ -1,0 +1,7 @@
+requests==2.34.2
+python-dotenv==1.2.4
+zstandard==0.25.0
+pytz==2026.5
+duckdb==2.0.1
+fsspec==2026.9.0
+urllib3==2.8.0

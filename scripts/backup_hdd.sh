@@ -5,7 +5,7 @@
 #        scripts/backup_hdd.sh      (copies)
 set -u
 VM="oracle-vm"
-HDD="/media/chaima/ADATA HD330"
+HDD="/run/media/chaima/ADATA HD330"
 DRY="${1:-}"
 
 mountpoint -q "$HDD" || { echo "HDD not mounted: $HDD"; exit 1; }
