@@ -3,11 +3,13 @@
 # upload only if the build worked, a failed night keeps yesterday's file online (ADR-0010)
 set -u
 cd /home/ubuntu/paris-transit-reliability
-source .env
+
+# read only the 2 lines I need from .env, never `source` it: bash would run every line as a command
+env_get() { grep -E "^$1 *=" .env | tail -1 | cut -d= -f2- | tr -d ' "'"'"; }
 
 OCI=~/oci-venv/bin/oci
-FILE="${PUBLISH_FILE:-/home/ubuntu/data/publish/transit.json}"
-BUCKET="${DASHBOARD_BUCKET:-transit-public}"
+FILE="$(env_get PUBLISH_FILE)"; FILE="${FILE:-/home/ubuntu/data/publish/transit.json}"
+BUCKET="$(env_get DASHBOARD_BUCKET)"; BUCKET="${BUCKET:-transit-public}"
 
 .venv/bin/python dashboard.py || { echo "$(date -u +%FT%TZ) publish status=skipped dashboard.py failed"; exit 1; }
 
