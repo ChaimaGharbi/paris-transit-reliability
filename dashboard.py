@@ -4,7 +4,9 @@
   + what is NOT measured and why (trust)
 - delays come from silver, not gold: a weekly p90 can't be built from hourly p90s (percentiles don't add up)
 - counts and shares come from gold and the meta.json files (sums of sums are fine)
-- the week = the last 7 days that have a silver file
+- the week = the last 7 days that have a silver file; the 7 days before it are the comparison week
+- a weekly p90 hides its shape: G went 24.1 -> 11.0 min because it broke for 2 days, not because it is a bad line.
+  so every ranked line carries last week's p90 next to this week's (ADR-0011)
 - PUBLISH_ROOT is a local folder for now, a bucket later (Oracle Object Storage): only the .env changes (fsspec)
 - usage: python dashboard.py
 """
@@ -48,13 +50,21 @@ def now():
     return datetime.now(pytz.utc)
 
 
+def silver_days():
+    return sorted(p.split("date=")[1].split("/")[0] for p in fs_silver.glob(f"{silver_root}/calls/date=*/calls.parquet"))
+
+
 def week():
     # last DAYS dates that have a silver file, oldest first
-    days = sorted(p.split("date=")[1].split("/")[0] for p in fs_silver.glob(f"{silver_root}/calls/date=*/calls.parquet"))
-    return days[-DAYS:]
+    return silver_days()[-DAYS:]
 
 
-def connect(days):
+def previous_week():
+    # the DAYS days just before this week. empty while there is less than 2 weeks of silver
+    return silver_days()[-2 * DAYS:-DAYS]
+
+
+def connect(days, prev_days=()):
     con = duckdb.connect()
     con.sql("SET threads = 2")
     files = [f"{silver_root}/calls/date={d}/calls.parquet" for d in days]
@@ -77,18 +87,34 @@ def connect(days):
     CREATE VIEW good_lines AS SELECT * FROM line_week
     WHERE NOT on_demand AND NOT excluded AND share_zero <= {SHARE_ZERO_MAX}
     """)
+    # same thing for the week before, p90 only: it is there to be compared, not ranked
+    con.sql("CREATE TABLE line_prev (line_ref VARCHAR, measured BIGINT, p90_min DOUBLE)")
+    if prev_days:
+        prev_files = [f"{silver_root}/calls/date={d}/calls.parquet" for d in prev_days]
+        con.sql(f"""
+        INSERT INTO line_prev
+        SELECT line_ref, COUNT(*), quantile_cont(delay_s, 0.9) / 60
+        FROM read_parquet({prev_files}, hive_partitioning=false, union_by_name=true)
+        WHERE category = 'measured'
+        GROUP BY line_ref HAVING COUNT(*) >= {MIN_MEASURED}
+        """)
     return con
 
 
 def worst_lines(con):
     # query (a), Dec 7: weekly p90 per line, only lines measured for real and with enough calls
+    # prev_p90_min is NULL when the line was not ranked last week (too few calls, or no history yet)
     rows = con.sql(f"""
     SELECT g.mode, g.name, g.line_ref, COUNT(*) AS measured,
            round(quantile_cont(s.delay_s, 0.5) / 60, 1) AS median_min,
-           round(quantile_cont(s.delay_s, 0.9) / 60, 1) AS p90_min
+           round(quantile_cont(s.delay_s, 0.9) / 60, 1) AS p90_min,
+           round(p.p90_min, 1) AS prev_p90_min,
+           CASE WHEN p.p90_min > 0
+                THEN round(100 * (quantile_cont(s.delay_s, 0.9) / 60 - p.p90_min) / p.p90_min) END AS change_pct
     FROM silver s JOIN good_lines g ON s.line_ref = g.line_ref
+    LEFT JOIN line_prev p ON s.line_ref = p.line_ref
     WHERE s.category = 'measured'
-    GROUP BY g.mode, g.name, g.line_ref
+    GROUP BY g.mode, g.name, g.line_ref, p.p90_min
     HAVING COUNT(*) >= {MIN_MEASURED}
     ORDER BY p90_min DESC
     LIMIT {TOP}
@@ -212,10 +238,12 @@ def run():
     if len(days) < DAYS:
         print(f"{now().isoformat(timespec='seconds')} dashboard status=skipped only {len(days)} silver days", flush=True)
         return None
-    con = connect(days)
+    prev_days = previous_week()
+    con = connect(days, prev_days)
     data = {
         "generated": now().isoformat(timespec="seconds"),
         "week": {"from": days[0], "to": days[-1]},
+        "previous_week": {"from": prev_days[0], "to": prev_days[-1]} if prev_days else None,
         "status": status(con, days),
         "worst_lines": worst_lines(con),
         "by_hour": by_hour(con),

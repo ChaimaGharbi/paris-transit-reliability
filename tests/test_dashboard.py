@@ -13,6 +13,7 @@ import dashboard  # noqa: E402
 import duckdb  # noqa: E402
 
 DAYS = [f"2026-11-{d}" for d in range(30, 31)] + [f"2026-12-0{d}" for d in range(1, 7)]   # Nov 30 to Dec 6
+PREV = [f"2026-11-{d}" for d in range(23, 30)]                                            # Nov 23 to 29: the comparison week
 T9 = "STIF:Line::C02317:"
 
 
@@ -29,6 +30,11 @@ def silver_day(date, rows):
 
 def build():
     shutil.rmtree(tmp, ignore_errors=True)
+    for date in PREV:
+        # same lines, L1 twice as late as in the week after: p90 should come out ~2x
+        rows = [("STIF:Line::L1:", "measured", 120 * (i % 10)) for i in range(200)]
+        rows += [("STIF:Line::L2:", "measured", 60 * (i % 3)) for i in range(200)]
+        silver_day(date, rows)
     for date in DAYS:
         rows = [("STIF:Line::L1:", "measured", 60 * (i % 10)) for i in range(200)]        # 0..9 min, real
         rows += [("STIF:Line::L2:", "measured", 60 * (i % 3)) for i in range(200)]        # 0..2 min, real
@@ -62,6 +68,14 @@ class DashboardTests(unittest.TestCase):
 
     def test_week_is_last_7_days(self):
         self.assertEqual(self.data["week"], {"from": "2026-11-30", "to": "2026-12-06"})
+        self.assertEqual(self.data["previous_week"], {"from": "2026-11-23", "to": "2026-11-29"})
+
+    def test_ranking_carries_last_week(self):
+        l1 = self.data["worst_lines"][0]
+        self.assertAlmostEqual(l1["prev_p90_min"], 16.2)                    # 0..18 min last week vs 0..9 this week
+        self.assertEqual(l1["change_pct"], -50)                             # halved, the shape of the G and J week
+        small = [l for l in self.data["worst_lines"] if l["name"] == "183"][0]
+        self.assertEqual(small["change_pct"], 0)
 
     def test_ranking_keeps_only_real_lines(self):
         names = [l["name"] for l in self.data["worst_lines"]]
@@ -98,9 +112,16 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(h["few_calls"])                                     # 1,435 < 20,000
 
     def test_skips_when_less_than_7_days(self):
-        shutil.rmtree(Path(tmp) / "silver" / "calls" / "date=2026-12-06")
-        shutil.rmtree(Path(tmp) / "silver" / "calls" / "date=2026-12-05")
+        for date in (PREV + DAYS)[:-5]:                                     # leave 5 days of silver
+            shutil.rmtree(Path(tmp) / "silver" / "calls" / f"date={date}")
         self.assertIsNone(dashboard.run())
+
+    def test_no_comparison_before_2_weeks(self):
+        for date in PREV:
+            shutil.rmtree(Path(tmp) / "silver" / "calls" / f"date={date}")
+        data = dashboard.run()
+        self.assertIsNone(data["previous_week"])
+        self.assertIsNone(data["worst_lines"][0]["prev_p90_min"])
 
 
 if __name__ == "__main__":
